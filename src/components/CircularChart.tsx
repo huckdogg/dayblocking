@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import type { TimeBlock } from '../types/schedule';
+import type { TimeBlock, TimeRange } from '../types/schedule';
 import {
   timeStringToMinutes,
   minutesToTimeString,
@@ -15,6 +15,7 @@ interface CircularChartProps {
   onBlockCreated: (startTime: string, endTime: string) => void;
   onBlockClick: (block: TimeBlock) => void;
   activeBlock?: TimeBlock | null;
+  timeRange?: TimeRange;
 }
 
 export default function CircularChart({
@@ -22,6 +23,7 @@ export default function CircularChart({
   onBlockCreated,
   onBlockClick,
   activeBlock,
+  timeRange = { start: '08:00', end: '18:00' },
 }: CircularChartProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -81,14 +83,23 @@ export default function CircularChart({
   const tickInnerOffset = chartSize * 0.01;
   const tickOuterOffset = chartSize * 0.03;
 
+  const startMinutes = timeStringToMinutes(timeRange.start);
+  const endMinutesRaw = timeStringToMinutes(timeRange.end);
+  const endMinutes = endMinutesRaw <= startMinutes ? endMinutesRaw + 24 * 60 : endMinutesRaw;
+  const totalMinutes = endMinutes - startMinutes;
+
   const angleToMinutes = (angle: number): number => {
     const normalizedAngle = ((angle % 360) + 360) % 360;
-    const minutes = (normalizedAngle / 360) * (24 * 60);
+    const minutes = startMinutes + (normalizedAngle / 360) * totalMinutes;
     return snapToFiveMinutes(minutes);
   };
 
   const minutesToAngle = (minutes: number): number => {
-    return (minutes / (24 * 60)) * 360;
+    let adjustedMinutes = minutes;
+    if (adjustedMinutes < startMinutes && endMinutes > 24 * 60) {
+      adjustedMinutes += 24 * 60;
+    }
+    return ((adjustedMinutes - startMinutes) / totalMinutes) * 360;
   };
 
   const isPointInDraggableArea = (e: React.MouseEvent | React.TouchEvent): boolean => {
@@ -183,11 +194,11 @@ export default function CircularChart({
 
       const lastMinutes = lastDragMinutesRef.current ?? minutes;
       let diff = minutes - lastMinutes;
-      if (diff > 720) diff -= 1440;
-      if (diff < -720) diff += 1440;
+      if (diff > totalMinutes / 2) diff -= totalMinutes;
+      if (diff < -totalMinutes / 2) diff += totalMinutes;
 
       setDragProgress((prev) => {
-        const next = Math.max(0, Math.min(24 * 60, prev + diff));
+        const next = Math.max(0, Math.min(totalMinutes, prev + diff));
 
         if (!hasMovedEnough && next >= DRAG_THRESHOLD_MINUTES) {
           setHasMovedEnough(true);
@@ -244,18 +255,22 @@ export default function CircularChart({
 
   const renderHourLabels = () => {
     const labels = [];
-    const hoursToShow = isMobile ? [0, 6, 12, 18] : [0, 3, 6, 9, 12, 15, 18, 21];
+    const totalHours = Math.floor(totalMinutes / 60);
+    const step = isMobile ? Math.ceil(totalHours / 4) : Math.ceil(totalHours / 8);
 
-    for (const hour of hoursToShow) {
-      const angle = (hour / 24) * 360;
+    for (let i = 0; i <= totalHours; i += step) {
+      const minutes = startMinutes + i * 60;
+      const angle = minutesToAngle(minutes);
       const angleRad = ((angle - 90) * Math.PI) / 180;
       const labelRadius = radius + labelRadiusOffset;
       const x = center + labelRadius * Math.cos(angleRad);
       const y = center + labelRadius * Math.sin(angleRad);
 
+      const displayHour = (minutes / 60) % 24;
+
       labels.push(
         <text
-          key={`hour-${hour}`}
+          key={`hour-${i}`}
           x={x}
           y={y}
           textAnchor="middle"
@@ -264,7 +279,7 @@ export default function CircularChart({
           fontSize="12"
           fontWeight="600"
         >
-          {formatHourTo12Hour(hour)}
+          {formatHourTo12Hour(Math.floor(displayHour))}
         </text>
       );
     }
@@ -278,8 +293,9 @@ export default function CircularChart({
 
   const renderHourTicks = () => {
     const ticks = [];
-    for (let i = 0; i < 24; i++) {
-      const angle = (i / 24) * 360;
+    const totalHours = Math.floor(totalMinutes / 60);
+    for (let i = 0; i <= totalHours; i++) {
+      const angle = (i / totalHours) * 360;
       const angleRad = ((angle - 90) * Math.PI) / 180;
       const x1 = center + (radius + tickInnerOffset) * Math.cos(angleRad);
       const y1 = center + (radius + tickInnerOffset) * Math.sin(angleRad);
@@ -303,9 +319,10 @@ export default function CircularChart({
 
   const renderHourSegments = () => {
     const segments = [];
-    for (let hour = 0; hour < 24; hour++) {
-      const startAngle = (hour / 24) * 360;
-      const endAngle = ((hour + 1) / 24) * 360;
+    const totalHours = Math.floor(totalMinutes / 60);
+    for (let hour = 0; hour < totalHours; hour++) {
+      const startAngle = (hour / totalHours) * 360;
+      const endAngle = ((hour + 1) / totalHours) * 360;
       const startAngleRad = ((startAngle - 90) * Math.PI) / 180;
       const endAngleRad = ((endAngle - 90) * Math.PI) / 180;
 
@@ -341,8 +358,9 @@ export default function CircularChart({
 
   const renderHourDividers = () => {
     const dividers = [];
-    for (let i = 0; i < 24; i++) {
-      const angle = (i / 24) * 360;
+    const totalHours = Math.floor(totalMinutes / 60);
+    for (let i = 0; i <= totalHours; i++) {
+      const angle = (i / totalHours) * 360;
       const angleRad = ((angle - 90) * Math.PI) / 180;
       const x1 = center + innerRadius * Math.cos(angleRad);
       const y1 = center + innerRadius * Math.sin(angleRad);
@@ -366,11 +384,11 @@ export default function CircularChart({
 
   const renderTimeBlocks = () => {
     return timeBlocks.map((block) => {
-      const startMinutes = timeStringToMinutes(block.startTime);
+      const startMinutesBlock = timeStringToMinutes(block.startTime);
       const duration = calculateDuration(block.startTime, block.endTime);
 
-      const startAngle = minutesToAngle(startMinutes);
-      const endAngle = minutesToAngle(startMinutes + duration);
+      const startAngle = minutesToAngle(startMinutesBlock);
+      const endAngle = startAngle + (duration / totalMinutes) * 360;
 
       const startAngleRad = ((startAngle - 90) * Math.PI) / 180;
       const endAngleRad = ((endAngle - 90) * Math.PI) / 180;
@@ -487,7 +505,7 @@ export default function CircularChart({
     const startAngleRad = ((startAngle - 90) * Math.PI) / 180;
     const endAngleRad = ((endAngle - 90) * Math.PI) / 180;
 
-    const largeArc = endAngle - startAngle > 180 ? 1 : 0;
+    const largeArc = dragProgress > totalMinutes / 2 ? 1 : 0;
 
     const x1 = center + innerRadius * Math.cos(startAngleRad);
     const y1 = center + innerRadius * Math.sin(startAngleRad);

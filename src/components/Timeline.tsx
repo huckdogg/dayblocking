@@ -15,12 +15,14 @@ interface TimelineProps {
   timeBlocks: TimeBlock[];
   onBlockCreated: (startTime: string, endTime: string) => void;
   onBlockClick: (block: TimeBlock) => void;
+  timeRange?: import('../types/schedule').TimeRange;
 }
 
 export default function Timeline({
   timeBlocks,
   onBlockCreated,
   onBlockClick,
+  timeRange = { start: '08:00', end: '18:00' },
 }: TimelineProps) {
   const timelineRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -51,25 +53,34 @@ export default function Timeline({
   const timelineHeight = viewportHeight
     ? Math.max(1200, (viewportHeight - (isMobile ? 80 : 320)) * 2)
     : 1600;
-  const totalDayMinutes = 24 * 60;
+
+  const startMinutesOffset = timeStringToMinutes(timeRange.start);
+  const endMinutesRaw = timeStringToMinutes(timeRange.end);
+  const endMinutesOffset = endMinutesRaw <= startMinutesOffset ? endMinutesRaw + 24 * 60 : endMinutesRaw;
+  const totalDayMinutes = endMinutesOffset - startMinutesOffset;
 
   const getTimelineSegments = (startMinutes: number, durationMinutes: number) => {
     if (durationMinutes <= 0) return [];
 
-    if (startMinutes + durationMinutes <= totalDayMinutes) {
-      return [{
-        start: startMinutes,
-        duration: durationMinutes,
-      }];
+    // Simple bounds check and wrapping for display
+    let durationRemaining = durationMinutes;
+    const segments = [];
+
+    // First segment
+    const segmentStart = startMinutes;
+    const offsetFromTimelineStart = (segmentStart - startMinutesOffset + 24 * 60) % (24 * 60);
+    const availableSpace = totalDayMinutes - offsetFromTimelineStart;
+
+    if (availableSpace > 0) {
+      const segDur = Math.min(durationRemaining, availableSpace);
+      segments.push({ start: segmentStart, duration: segDur });
+      durationRemaining -= segDur;
     }
 
-    const firstDuration = totalDayMinutes - startMinutes;
-    const secondDuration = durationMinutes - firstDuration;
-
-    const segments = [
-      { start: startMinutes, duration: firstDuration },
-      { start: 0, duration: secondDuration },
-    ];
+    // Wrapped segment
+    if (durationRemaining > 0) {
+      segments.push({ start: startMinutesOffset, duration: durationRemaining });
+    }
 
     return segments.filter(segment => segment.duration > 0);
   };
@@ -80,7 +91,8 @@ export default function Timeline({
     const rect = timelineRef.current.getBoundingClientRect();
     const relativeY = pixelY - rect.top;
     const percentage = relativeY / rect.height;
-    const minutes = Math.max(0, Math.min(1439, percentage * (24 * 60)));
+    const minutesOffset = Math.max(0, Math.min(totalDayMinutes, percentage * totalDayMinutes));
+    const minutes = startMinutesOffset + minutesOffset;
     return snapToFiveMinutes(minutes);
   };
 
@@ -186,21 +198,30 @@ export default function Timeline({
     }
   }, [isDragging, handleMouseMove, handleTouchMove, handleMouseUp]);
 
+  const getPositionPercentage = (minutes: number) => {
+    let offset = minutes - startMinutesOffset;
+    if (offset < 0) offset += 24 * 60;
+    return (offset / totalDayMinutes) * 100;
+  };
+
   // Render hour markers
   const renderHourMarkers = () => {
     const markers = [];
-    for (let hour = 0; hour < 24; hour++) {
-      const minutes = hour * 60;
-      const top = (minutes / (24 * 60)) * 100;
+    const totalHours = Math.floor(totalDayMinutes / 60);
+
+    for (let i = 0; i <= totalHours; i++) {
+      const minutes = startMinutesOffset + i * 60;
+      const displayHour = Math.floor((minutes / 60) % 24);
+      const top = (i * 60 / totalDayMinutes) * 100;
 
       markers.push(
         <div
-          key={hour}
+          key={`hour-${i}`}
           className="absolute left-0 right-0 border-t border-gray-200 dark:border-gray-700/60"
           style={{ top: `${top}%` }}
         >
           <span className="absolute -left-12 sm:-left-14 -top-2 text-xs text-gray-500 dark:text-gray-400 font-medium whitespace-nowrap">
-            {formatHourTo12Hour(hour)}
+            {formatHourTo12Hour(displayHour)}
           </span>
         </div>
       );
@@ -216,7 +237,7 @@ export default function Timeline({
       const segments = getTimelineSegments(startMinutes, duration);
 
       return segments.map((segment, index) => {
-        const top = (segment.start / totalDayMinutes) * 100;
+        const top = getPositionPercentage(segment.start);
         const height = (segment.duration / totalDayMinutes) * 100;
 
         // Calculate pixel height for smart text fitting
@@ -300,7 +321,7 @@ export default function Timeline({
         key={`preview-${segment.start}-${index}`}
         className="absolute left-12 sm:left-14 right-2 sm:right-4 rounded-lg border-2 border-dashed border-gray-400 dark:border-gray-500 pointer-events-none bg-gradient-to-r from-blue-100 to-purple-100 dark:from-blue-900/30 dark:to-purple-900/30"
         style={{
-          top: `${(segment.start / totalDayMinutes) * 100}%`,
+          top: `${getPositionPercentage(segment.start)}%`,
           height: `${(segment.duration / totalDayMinutes) * 100}%`,
           opacity: 0.7,
         }}

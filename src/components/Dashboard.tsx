@@ -46,6 +46,7 @@ export default function Dashboard() {
   const [showDrawer, setShowDrawer] = useState(false);
   const [activeBlock, setActiveBlock] = useState<TimeBlock | null>(null);
   const [showSignInPrompt, setShowSignInPrompt] = useState(false);
+  const [timeRange, setTimeRange] = useState({ start: '08:00', end: '18:00' });
 
   // Modal state
   const [showLabelModal, setShowLabelModal] = useState(false);
@@ -480,6 +481,7 @@ export default function Dashboard() {
             timeBlocks={timeBlocks}
             onBlockCreated={handleBlockCreated}
             onBlockClick={handleBlockClick}
+            timeRange={timeRange}
           />
         </div>
       )}
@@ -491,6 +493,7 @@ export default function Dashboard() {
             onBlockCreated={handleBlockCreated}
             onBlockClick={handleBlockClick}
             activeBlock={activeBlock}
+            timeRange={timeRange}
           />
         </div>
       )}
@@ -608,6 +611,32 @@ export default function Dashboard() {
           >
             Circular
           </button>
+
+          <div className="hidden lg:flex items-center gap-2 ml-2">
+            <select
+              value={timeRange.start}
+              onChange={(e) => setTimeRange(prev => ({ ...prev, start: e.target.value }))}
+              className="text-xs bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {Array.from({ length: 24 }).map((_, i) => {
+                const val = `${i.toString().padStart(2, '0')}:00`;
+                return <option key={`start-${val}`} value={val}>{formatTo12Hour(val)}</option>;
+              })}
+            </select>
+            <span className="text-gray-500 dark:text-gray-400 text-xs">to</span>
+            <select
+              value={timeRange.end}
+              onChange={(e) => setTimeRange(prev => ({ ...prev, end: e.target.value }))}
+              className="text-xs bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {Array.from({ length: 24 }).map((_, i) => {
+                const val = `${i.toString().padStart(2, '0')}:00`;
+                return <option key={`end-${val}`} value={val}>{formatTo12Hour(val)}</option>;
+              })}
+            </select>
+          </div>
 
           {/* Divider — hidden on small screens where List is hidden */}
           <div className="hidden sm:block" style={{ width: 1, height: 16, background: 'var(--border)', margin: '0 4px', flexShrink: 0 }} />
