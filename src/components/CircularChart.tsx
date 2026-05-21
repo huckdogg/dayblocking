@@ -272,6 +272,7 @@ export default function CircularChart({
     return labels;
   };
 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const getTextColor = (_hexColor: string): string => {
     return '#ffffff';
   };

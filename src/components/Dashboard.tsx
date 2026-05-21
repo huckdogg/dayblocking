@@ -1,17 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
-import { auth, isFirebaseConfigured } from '../firebase';
-import { onAuthStateChanged } from 'firebase/auth';
-import type { User } from 'firebase/auth';
-import { signOutUser } from '../auth';
 import Timeline from './Timeline';
 import CircularChart from './CircularChart';
 import LabelModal from './LabelModal';
 import SchedulesPage from './SchedulesPage';
-import SettingsPage from './SettingsPage';
-import AuthButtons from './AuthButtons';
-import AIAssistant from './AIAssistant';
-import type { DisplayMessage } from './AIAssistant';
-import Footer from './Footer';
 import type { NavRoute, TimeBlock } from '../types/schedule';
 import {
   saveSchedule,
@@ -35,8 +26,6 @@ const availableColors = [
 ];
 
 export default function Dashboard() {
-  const [user, setUser] = useState<User | null>(null);
-  const [isGuestMode, setIsGuestMode] = useState(false);
   const [currentRoute, setCurrentRoute] = useState<NavRoute>('dashboard');
   const [timeBlocks, setTimeBlocks] = useState<TimeBlock[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -45,7 +34,6 @@ export default function Dashboard() {
   const [showBlockList, setShowBlockList] = useState(false);
   const [showDrawer, setShowDrawer] = useState(false);
   const [activeBlock, setActiveBlock] = useState<TimeBlock | null>(null);
-  const [showSignInPrompt, setShowSignInPrompt] = useState(false);
 
   // Modal state
   const [showLabelModal, setShowLabelModal] = useState(false);
@@ -56,17 +44,6 @@ export default function Dashboard() {
   const [currentScheduleId, setCurrentScheduleId] = useState<string | null>(null);
   const [currentScheduleName, setCurrentScheduleName] = useState<string>('My Schedule');
   const [allSchedules, setAllSchedules] = useState<Schedule[]>([]);
-  const authButtonRef = useRef<HTMLDivElement>(null);
-
-  // AI Assistant chat state (lifted up to persist across navigation)
-  const [aiMessages, setAiMessages] = useState<DisplayMessage[]>([
-    {
-      role: 'assistant',
-      content:
-        'Hi! I\'m your AI scheduling assistant. I can help you plan your day, suggest schedule improvements, or create a new schedule from scratch.\n\nHow can I help?',
-      timestamp: new Date(),
-    },
-  ]);
 
   // Dark mode
   const [isDark, setIsDark] = useState(() => {
@@ -95,46 +72,32 @@ export default function Dashboard() {
   const savingRef = useRef(false);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      setUser(currentUser);
+    const loadInitialSchedule = async () => {
       setIsLoading(true);
+      try {
+        const [defaultSchedule, schedules] = await Promise.all([
+          getDefaultSchedule('local-user'),
+          getUserSchedules('local-user'),
+        ]);
 
-      if (currentUser) {
-        try {
-          const [defaultSchedule, schedules] = await Promise.all([
-            getDefaultSchedule(currentUser.uid),
-            getUserSchedules(currentUser.uid),
-          ]);
+        setAllSchedules(schedules);
 
-          setAllSchedules(schedules);
-
-          if (defaultSchedule) {
-            setTimeBlocks(defaultSchedule.timeBlocks);
-            setCurrentScheduleId(defaultSchedule.id);
-            setCurrentScheduleName(defaultSchedule.name);
-          }
-        } catch (error) {
-          console.error('Error loading schedules:', error);
+        if (defaultSchedule) {
+          setTimeBlocks(defaultSchedule.timeBlocks);
+          setCurrentScheduleId(defaultSchedule.id);
+          setCurrentScheduleName(defaultSchedule.name);
         }
-      } else {
-        setTimeBlocks([]);
-        setCurrentScheduleId(null);
-        setCurrentScheduleName('My Schedule');
-        setAllSchedules([]);
+      } catch (error) {
+        console.error('Error loading schedules:', error);
+      } finally {
+        setIsLoading(false);
       }
+    };
 
-      setIsLoading(false);
-    });
-
-    return () => unsubscribe();
+    loadInitialSchedule();
   }, []);
 
   const handleSaveSchedule = async () => {
-    if (!user) {
-      setShowSignInPrompt(true);
-      return;
-    }
-
     if (savingRef.current) return;
 
     let scheduleName = currentScheduleName;
@@ -157,9 +120,9 @@ export default function Dashboard() {
       };
 
       if (currentScheduleId) {
-        await updateSchedule(currentScheduleId, user.uid, scheduleData);
+        await updateSchedule(currentScheduleId, 'local-user', scheduleData);
       } else {
-        const newId = await saveSchedule(user.uid, scheduleData);
+        const newId = await saveSchedule('local-user', scheduleData);
         setCurrentScheduleId(newId);
       }
 
@@ -224,10 +187,8 @@ export default function Dashboard() {
   };
 
   const handleScheduleSelect = async (scheduleId: string) => {
-    if (!user) return;
-
     try {
-      const schedule = await getSchedule(scheduleId, user.uid);
+      const schedule = await getSchedule(scheduleId, 'local-user');
       if (schedule) {
         setTimeBlocks(schedule.timeBlocks);
         setCurrentScheduleId(schedule.id);
@@ -254,22 +215,17 @@ export default function Dashboard() {
   };
 
   const handleCreateNewSchedule = async () => {
-    if (!user) {
-      setShowSignInPrompt(true);
-      return;
-    }
-
     const scheduleName = prompt('Enter a name for the new schedule:', 'New Schedule');
     if (!scheduleName) return;
 
     try {
-      const newId = await saveSchedule(user.uid, {
+      const newId = await saveSchedule('local-user', {
         name: scheduleName.trim(),
         timeBlocks: [],
         isDefault: false,
       });
 
-      const schedules = await getUserSchedules(user.uid);
+      const schedules = await getUserSchedules('local-user');
       setAllSchedules(schedules);
 
       setCurrentScheduleId(newId);
@@ -285,18 +241,6 @@ export default function Dashboard() {
     }
   };
 
-  const handleSignOut = async () => {
-    setShowDrawer(false);
-    if (confirm('Are you sure you want to sign out?')) {
-      try {
-        await signOutUser();
-      } catch (error) {
-        console.error('Error signing out:', error);
-        alert('Failed to sign out');
-      }
-    }
-  };
-
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-screen bg-gray-50 dark:bg-gray-950">
@@ -304,120 +248,6 @@ export default function Dashboard() {
           <div className="w-16 h-16 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
           <p className="text-gray-600 dark:text-gray-400">Loading...</p>
         </div>
-      </div>
-    );
-  }
-
-  // Landing page for non-authenticated users
-  if (!user && !isGuestMode) {
-    return (
-      <div className="min-h-screen overflow-y-auto overflow-x-hidden bg-white dark:bg-gray-950">
-        <AuthButtons />
-
-        <div className="flex items-center justify-center p-4 sm:p-8 pt-24 sm:pt-28 pb-16 min-h-screen">
-          <div className="max-w-2xl w-full">
-            <div className="text-center mb-10 sm:mb-14">
-              <h1
-                className="text-6xl sm:text-7xl lg:text-8xl font-black text-gray-900 dark:text-white mb-4 tracking-tight leading-none"
-                style={{ fontFamily: 'Outfit, sans-serif' }}
-              >
-                DayChart
-              </h1>
-              <p className="text-lg sm:text-xl text-gray-500 dark:text-gray-400 max-w-md mx-auto">
-                Visual time management — plan your day on a 24-hour clock dial
-              </p>
-              <div className="lg:hidden mt-5 px-4">
-                <div className="inline-flex items-center gap-2 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-full px-4 py-2 text-sm text-blue-700 dark:text-blue-300">
-                  <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                  Best experienced on desktop
-                </div>
-              </div>
-            </div>
-
-            <div className="text-center mb-10 sm:mb-14">
-              <button
-                onClick={() => setIsGuestMode(true)}
-                className="inline-flex items-center gap-3 px-8 py-4 bg-blue-600 text-white rounded-2xl font-bold text-lg shadow-xl shadow-blue-500/30 hover:bg-blue-700 hover:shadow-2xl hover:shadow-blue-500/40 hover:-translate-y-0.5 active:translate-y-0 transition-all border-none"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-                Try It Free
-              </button>
-              <p className="mt-4 text-sm text-gray-400 dark:text-gray-500">
-                No account needed
-                {isFirebaseConfigured && (
-                  <>
-                    {' · '}
-                    <span
-                      onClick={() => {
-                        const btn = document.querySelector<HTMLButtonElement>('nav button');
-                        if (btn) btn.click();
-                      }}
-                      className="text-blue-500 cursor-pointer hover:text-blue-600 hover:underline transition-colors"
-                    >
-                      Sign in
-                    </span>
-                    {' '}to save & sync across devices
-                  </>
-                )}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 mb-10">
-              <div className="group bg-gray-50 dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 hover:border-blue-200 dark:hover:border-blue-800 hover:shadow-md transition-all">
-                <div className="w-12 h-12 rounded-xl bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                  <svg className="w-6 h-6 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                </div>
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1.5">Circular + Linear Views</h3>
-                <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">24-hour clock dial or linear timeline — see your whole day at a glance</p>
-              </div>
-
-              <div className="group bg-gray-50 dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 hover:border-purple-200 dark:hover:border-purple-800 hover:shadow-md transition-all">
-                <div className="w-12 h-12 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                  <svg className="w-6 h-6 text-purple-600 dark:text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01" />
-                  </svg>
-                </div>
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1.5">Drag to Create</h3>
-                <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">Click and drag on the dial or timeline to create color-coded time blocks instantly</p>
-              </div>
-
-              <div className="group bg-gray-50 dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 hover:border-green-200 dark:hover:border-green-800 hover:shadow-md transition-all">
-                <div className="w-12 h-12 rounded-xl bg-green-100 dark:bg-green-900/50 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                  <svg className="w-6 h-6 text-green-600 dark:text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                  </svg>
-                </div>
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1.5">Multiple Schedules</h3>
-                <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">Save separate schedules for work days, weekends, travel, and more</p>
-              </div>
-
-              <div className="group bg-gray-50 dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 hover:border-violet-200 dark:hover:border-violet-800 hover:shadow-md transition-all">
-                <div className="w-12 h-12 rounded-xl bg-violet-100 dark:bg-violet-900/50 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                  <svg className="w-6 h-6 text-violet-600 dark:text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-                  </svg>
-                </div>
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1.5">AI Assistant</h3>
-                <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">Describe your ideal day in plain text and let AI build the schedule for you</p>
-              </div>
-            </div>
-
-            {!isFirebaseConfigured && (
-              <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-4 mb-6 text-center">
-                <p className="text-sm text-amber-800 dark:text-amber-300">
-                  Firebase not configured. Add your config to enable authentication and sync.
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-        <Footer />
       </div>
     );
   }
@@ -441,25 +271,6 @@ export default function Dashboard() {
       icon: (
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-        </svg>
-      ),
-    },
-    {
-      route: 'ai-assistant',
-      label: 'AI Assistant',
-      icon: (
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-        </svg>
-      ),
-    },
-    {
-      route: 'settings',
-      label: 'Settings',
-      icon: (
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
         </svg>
       ),
     },
@@ -497,50 +308,14 @@ export default function Dashboard() {
 
       {currentRoute === 'schedules' && (
         <div className="absolute inset-0 overflow-y-auto" style={{ paddingTop: 60 }}>
-          {user ? (
-            <SchedulesPage
-              user={user}
-              currentScheduleId={currentScheduleId}
-              onScheduleSelect={(id) => {
-                handleScheduleSelect(id);
-                setCurrentRoute('dashboard');
-              }}
-            />
-          ) : (
-            <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-              <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4" style={{ background: 'var(--surface)' }}>
-                <svg className="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                </svg>
-              </div>
-              <h3 className="text-xl font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>Sign In to View Schedules</h3>
-              <p style={{ color: 'var(--text-muted)' }}>Create an account to save and manage multiple schedules</p>
-            </div>
-          )}
-        </div>
-      )}
-
-      {currentRoute === 'ai-assistant' && (
-        <div className="absolute inset-0 flex flex-col" style={{ paddingTop: 60 }}>
-          <AIAssistant
-            timeBlocks={timeBlocks}
-            messages={aiMessages}
-            setMessages={setAiMessages}
-            onApplySchedule={(newBlocks) => setTimeBlocks(newBlocks)}
+          <SchedulesPage
+            user={{ uid: 'local-user' } as unknown as import('firebase/auth').User}
+            currentScheduleId={currentScheduleId}
+            onScheduleSelect={(id) => {
+              handleScheduleSelect(id);
+              setCurrentRoute('dashboard');
+            }}
           />
-        </div>
-      )}
-
-      {currentRoute === 'settings' && (
-        <div className="absolute inset-0 overflow-y-auto" style={{ paddingTop: 60 }}>
-          {user ? (
-            <SettingsPage user={user} timeBlocks={[]} currentScheduleName="" />
-          ) : (
-            <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-              <h3 className="text-xl font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>Sign In to Access Settings</h3>
-              <p style={{ color: 'var(--text-muted)' }}>Sign in to manage your profile and preferences</p>
-            </div>
-          )}
         </div>
       )}
 
@@ -888,18 +663,18 @@ export default function Dashboard() {
                   </button>
                 ))}
               </div>
-              <button
-                onClick={() => { handleCreateNewSchedule(); setShowDrawer(false); }}
-                className="w-full flex items-center gap-2.5 border-none shadow-none transition-colors rounded-none text-blue-600"
-                style={{ padding: '7px 20px', marginTop: '8px', background: 'transparent', cursor: 'pointer', textAlign: 'left' }}
-              >
-                <svg className="w-1.5 h-1.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={4} d="M12 4v16m8-8H4" />
-                </svg>
-                <span className="text-sm font-medium">New Schedule</span>
-              </button>
             </div>
           )}
+          <button
+            onClick={() => { handleCreateNewSchedule(); setShowDrawer(false); }}
+            className="w-full flex items-center gap-2.5 border-none shadow-none transition-colors rounded-none text-blue-600"
+            style={{ padding: '7px 20px', marginTop: '8px', background: 'transparent', cursor: 'pointer', textAlign: 'left' }}
+          >
+            <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            <span className="text-sm font-medium ml-1">New Schedule</span>
+          </button>
         </nav>
 
         {/* Drawer footer */}
@@ -950,47 +725,6 @@ export default function Dashboard() {
             </span>
             <span className="text-sm font-medium">{isDark ? 'Light Mode' : 'Dark Mode'}</span>
           </button>
-
-          {/* Sign Out */}
-          {user && (
-            <button
-              onClick={handleSignOut}
-              className="w-full flex items-center gap-3 border-none shadow-none transition-colors rounded-none"
-              style={{
-                padding: '9px 20px',
-                background: 'transparent',
-                cursor: 'pointer',
-                textAlign: 'left',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <span style={{ color: 'var(--text-muted)' }}>
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                </svg>
-              </span>
-              <span className="text-sm font-medium">Sign Out</span>
-            </button>
-          )}
-
-          {/* Sign In prompt for guest */}
-          {!user && isGuestMode && (
-            <button
-              onClick={() => { setShowSignInPrompt(true); setShowDrawer(false); }}
-              className="w-full flex items-center gap-3 border-none shadow-none transition-colors rounded-none text-blue-600"
-              style={{
-                padding: '9px 20px',
-                background: 'transparent',
-                cursor: 'pointer',
-                textAlign: 'left',
-              }}
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
-              </svg>
-              <span className="text-sm font-medium">Sign In</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -1016,59 +750,6 @@ export default function Dashboard() {
           initialLabel={editingBlock?.label}
           initialColor={editingBlock?.color}
         />
-      )}
-
-      {/* Auth Buttons for Guest Mode — hidden but functional */}
-      {!user && isGuestMode && (
-        <div ref={authButtonRef} className="hidden">
-          <AuthButtons />
-        </div>
-      )}
-
-      {/* Sign-In Prompt Modal */}
-      {showSignInPrompt && (
-        <div className="fixed inset-0 flex items-center justify-center z-[60] p-4" style={{ background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)' }}>
-          <div
-            className="rounded-2xl shadow-2xl max-w-md w-full p-8 relative"
-            style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
-          >
-            <button
-              onClick={() => setShowSignInPrompt(false)}
-              className="absolute top-4 right-4 border-none shadow-none rounded-lg flex items-center justify-center transition-colors"
-              style={{ background: 'transparent', color: 'var(--text-muted)', width: 28, height: 28, cursor: 'pointer', padding: 0 }}
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-
-            <div className="text-center">
-              <div className="w-16 h-16 bg-blue-100 dark:bg-blue-900/30 rounded-full flex items-center justify-center mx-auto mb-4">
-                <svg className="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
-                </svg>
-              </div>
-
-              <h3 className="text-2xl font-bold mb-2" style={{ color: 'var(--text-primary)' }}>
-                Sign In to Save
-              </h3>
-              <p className="mb-6" style={{ color: 'var(--text-muted)' }}>
-                Create a free account to save your schedules and access them from anywhere
-              </p>
-
-              <div className="space-y-3">
-                <AuthButtons />
-                <button
-                  onClick={() => setShowSignInPrompt(false)}
-                  className="text-sm border-none shadow-none bg-transparent cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  Continue without saving
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );
